@@ -44,7 +44,7 @@ async function offer({ id, picture, video }) {
   const pictures = pc.createDataChannel('pictures', { ordered: true });
   const bytes = Uint8Array.from(atob(picture), (c) => c.charCodeAt(0));
   let sender;
-  control.onopen = () => control.send(JSON.stringify({ type: 'camera-status', camera: 'chrome' }));
+  control.onopen = () => control.send(JSON.stringify({ type: 'status', from: 'chrome' }));
   control.onmessage = (m) => {
     stats.received.push(String(m.data).slice(0, 200));
     control.send(m.data);

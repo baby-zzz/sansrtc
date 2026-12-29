@@ -138,6 +138,7 @@ final class SDPTests: XCTestCase {
             XCTAssertThrowsError(try negotiate(weriftOffer.replacingOccurrences(of: from, with: to)), from)
         }
         XCTAssertNil(SessionDescription.parse("garbage"))
+        XCTAssertNil(SessionDescription.parse(weriftOffer.replacingOccurrences(of: "m=audio 9 UDP", with: "m=audio 9 UD\rP")))
         XCTAssertNil(SessionDescription.parse(String(repeating: "a=x\n", count: 30000)))
     }
 

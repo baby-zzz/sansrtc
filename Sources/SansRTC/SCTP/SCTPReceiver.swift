@@ -6,6 +6,8 @@ struct SCTPReceiver {
     static let maxTSNAhead: UInt32 = 4096
     static let maxStreams = 128
     static let maxGapBlocks = 32
+    /// Complete messages held back for an earlier one. An honest sender cannot get further ahead than the TSN window.
+    static let maxWaiting = 4096
 
     struct Message: Equatable {
         var stream: UInt16
@@ -35,6 +37,7 @@ struct SCTPReceiver {
     private var fragments: [UInt32: Fragment] = [:]
     private var streams: [UInt16: Stream] = [:]
     private(set) var bufferedBytes = 0
+    private(set) var waitingMessages = 0
 
     init(peerInitialTSN: UInt32) { cumulativeTSN = peerInitialTSN &- 1 }
 
@@ -45,7 +48,8 @@ struct SCTPReceiver {
         /// Not new, or not kept.
         case duplicate, dropped
         case accepted([Message])
-        case messageTooLarge
+        /// The peer broke a limit; the association has to end.
+        case limitExceeded
     }
 
     /// The value of a DATA chunk.
@@ -68,7 +72,7 @@ struct SCTPReceiver {
         if !fragment.begin, let before = fragments[tsn &- 1], !before.end, before.stream == stream {
             fragment.runLength += before.runLength
         }
-        guard fragment.runLength <= Self.maxMessageSize else { return .messageTooLarge }
+        guard fragment.runLength <= Self.maxMessageSize else { return .limitExceeded }
         fragments[tsn] = fragment
         bufferedBytes += data.count
         ahead.insert(tsn)
@@ -106,7 +110,7 @@ struct SCTPReceiver {
             guard let piece = fragments.removeValue(forKey: t) else { break }
             bufferedBytes -= piece.data.count
             data.append(contentsOf: piece.data)
-            guard data.count <= Self.maxMessageSize else { return .messageTooLarge }
+            guard data.count <= Self.maxMessageSize else { return .limitExceeded }
             if t == last { break }
             t &+= 1
         }
@@ -118,16 +122,19 @@ struct SCTPReceiver {
         if stream.waiting[fragment.sequence] == nil {
             stream.waiting[fragment.sequence] = message
             bufferedBytes += data.count
+            waitingMessages += 1
         }
         var out: [Message] = []
         deliver(&stream, into: &out)
         streams[fragment.stream] = stream
+        guard waitingMessages <= Self.maxWaiting else { return .limitExceeded }
         return .accepted(out)
     }
 
     private mutating func deliver(_ stream: inout Stream, into out: inout [Message]) {
         while let message = stream.waiting.removeValue(forKey: stream.nextSequence) {
             bufferedBytes -= message.data.count
+            waitingMessages -= 1
             out.append(message)
             stream.nextSequence &+= 1
         }
@@ -156,6 +163,7 @@ struct SCTPReceiver {
             for key in complete {
                 if let message = stream.waiting.removeValue(forKey: key) {
                     bufferedBytes -= message.data.count
+                    waitingMessages -= 1
                     out.append(message)
                 }
             }
@@ -169,7 +177,10 @@ struct SCTPReceiver {
     /// Starts the numbering of streams again (RFC 6525); an empty list means all of them.
     mutating func reset(streams ids: [UInt16]) {
         for id in ids.isEmpty ? Array(streams.keys) : ids {
-            for message in streams[id]?.waiting.values.map({ $0 }) ?? [] { bufferedBytes -= message.data.count }
+            for message in streams[id]?.waiting.values.map({ $0 }) ?? [] {
+                bufferedBytes -= message.data.count
+                waitingMessages -= 1
+            }
             streams[id] = nil
         }
     }

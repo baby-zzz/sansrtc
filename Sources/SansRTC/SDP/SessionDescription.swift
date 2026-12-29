@@ -78,7 +78,8 @@ struct SessionDescription: Equatable {
                 if let current { session.media.append(current) }
                 guard session.media.count < maxMediaSections else { return nil }
                 let parts = value.split(separator: " ")
-                guard parts.count >= 4, let port = Int(parts[1].split(separator: "/").first ?? "") else { return nil }
+                // Kind, protocol and first format are copied into the answer.
+                guard parts.count >= 4, parts.allSatisfy(isToken), let port = Int(parts[1].split(separator: "/").first ?? "") else { return nil }
                 current = Media(kind: String(parts[0]), port: port, proto: String(parts[2]), formats: parts.dropFirst(3).prefix(64).map(String.init))
             case UInt8(ascii: "a"):
                 let name: Substring

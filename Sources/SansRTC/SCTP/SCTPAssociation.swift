@@ -305,7 +305,7 @@ final class SCTPAssociation {
             sackNow = true
         case let .accepted(messages):
             messages.forEach(deliver)
-        case .messageTooLarge:
+        case .limitExceeded:
             abort()
         }
     }

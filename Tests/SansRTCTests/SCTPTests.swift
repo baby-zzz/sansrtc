@@ -179,9 +179,9 @@ final class SCTPTests: XCTestCase {
         var result = SCTPReceiver.Result.dropped
         for i in 0..<300 {
             result = receiver.data(flags: i == 0 ? 2 : 0, value: dataChunk(100 + UInt32(i), flags: 0, size: 1000))
-            if result == .messageTooLarge { break }
+            if result == .limitExceeded { break }
         }
-        XCTAssertEqual(result, .messageTooLarge)
+        XCTAssertEqual(result, .limitExceeded)
 
         // Never-ending fragments out of order stay within the limits.
         var random = Seeded(8)
@@ -198,6 +198,20 @@ final class SCTPTests: XCTestCase {
             XCTAssertLessThanOrEqual(other.bufferedBytes, 3 * SCTPReceiver.bufferSize)
             if i % 100 == 0 { XCTAssertLessThanOrEqual(other.sack().count, 12 + 4 * SCTPReceiver.maxGapBlocks) }
         }
+    }
+
+    /// Tiny ordered messages behind one that never comes must not pile up without end.
+    func testReceiverLimitsHeldBackMessages() {
+        var receiver = SCTPReceiver(peerInitialTSN: 1)
+        var result = SCTPReceiver.Result.dropped
+        var sent = 0
+        while sent < 100_000, result != .limitExceeded {
+            sent += 1
+            // Sequence number 0 is never sent.
+            result = receiver.data(flags: 3, value: dataChunk(UInt32(sent), flags: 0, size: 1, sequence: UInt16(truncatingIfNeeded: sent)))
+        }
+        XCTAssertEqual(result, .limitExceeded)
+        XCTAssertEqual(sent, SCTPReceiver.maxWaiting + 1)
     }
 
     /// Damaged chunks behind a correct checksum and tag reach every handler.

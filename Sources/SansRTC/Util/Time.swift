@@ -17,6 +17,6 @@ extension MonotonicTime {
 /// The earliest of some optional deadlines.
 func earliest(_ times: MonotonicTime?...) -> MonotonicTime? {
     var best: MonotonicTime?
-    for case let time? in times where best == nil || time < best! { best = time }
+    for case let time? in times { best = best.map { min($0, time) } ?? time }
     return best
 }

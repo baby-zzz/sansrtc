@@ -112,11 +112,9 @@ struct SessionDescription: Equatable {
         case "ice-lite":
             iceLite = true
         case "ice-ufrag", "ice-pwd", "fingerprint", "setup":
-            if media == nil {
-                Self.transportAttribute(name, argument, into: &transport)
-            } else {
-                Self.transportAttribute(name, argument, into: &media!.transport)
-            }
+            var target = media?.transport ?? transport
+            Self.transportAttribute(name, argument, into: &target)
+            if media == nil { transport = target } else { media?.transport = target }
         case "sendrecv", "sendonly", "recvonly", "inactive":
             let parsed = Direction(rawValue: String(name))
             if media == nil { direction = parsed } else { media?.direction = parsed }

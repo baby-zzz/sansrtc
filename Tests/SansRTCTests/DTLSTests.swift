@@ -151,6 +151,23 @@ final class DTLSTests: XCTestCase {
         XCTAssertLessThan(sent, 12)
     }
 
+    func testCertificateKey() {
+        let certificate = SelfSignedCertificate()!
+        XCTAssertEqual(p256PublicKey(ofCertificate: certificate.der)?.derRepresentation, certificate.key.publicKey.derRepresentation)
+        // What werift does: an empty extensions list at the end of the body.
+        var top = DERReader(certificate.der)
+        var parts = DERReader(top.next()!.content)
+        let body = parts.next()!.content + [0xA3, 0x02, 0x30, 0x00]
+        func sequence(_ content: [UInt8]) -> [UInt8] { [0x30, 0x82, UInt8(content.count >> 8), UInt8(content.count & 255)] + content }
+        let odd = sequence(sequence(body))
+        XCTAssertNotNil(p256PublicKey(ofCertificate: odd))
+        XCTAssertNil(p256PublicKey(ofCertificate: []))
+        var random = Seeded(13)
+        for i in 0..<100_000 {
+            _ = p256PublicKey(ofCertificate: i % 4 == 0 ? random.bytes(random.int(0...64)) : random.mutate(certificate.der))
+        }
+    }
+
     /// Damaged records, and damaged but well-framed handshake fragments that reach the message parsers.
     func testFuzz() {
         var random = Seeded(9)

@@ -1,6 +1,4 @@
 import CryptoKit
-import Foundation
-import Security
 
 /// Our own certificate: self-signed, P-256, made anew for every connection. Only its fingerprint means anything (RFC 8827).
 struct SelfSignedCertificate {
@@ -44,12 +42,49 @@ struct SelfSignedCertificate {
     private static func sequence(_ parts: [[UInt8]]) -> [UInt8] { element(0x30, parts.flatMap { $0 }) }
 }
 
-/// The P-256 public key of a certificate. The certificate is parsed by the Security framework, not by us.
+/// A walk over DER, just deep enough to find the public key of a certificate.
+///
+/// The Security framework is not used on purpose: it refuses certificates that real WebRTC peers send (werift writes an
+/// empty extensions list, which RFC 5280 does not allow). Trust comes from the fingerprint in the signaling, not from the
+/// certificate's content, and CryptoKit checks the key itself.
+struct DERReader {
+    private var reader: ByteReader
+
+    init(_ bytes: [UInt8]) { reader = ByteReader(bytes) }
+
+    /// The next element: its tag, its content and the whole of it. Definite lengths of up to two bytes only.
+    mutating func next() -> (tag: UInt8, content: [UInt8], whole: [UInt8])? {
+        guard let tag = reader.u8(), tag & 0x1F != 0x1F, let first = reader.u8() else { return nil }
+        var length = Int(first)
+        var header = [tag, first]
+        if first & 0x80 != 0 {
+            let count = first & 0x7F
+            guard count == 1 || count == 2, let octets = reader.take(Int(count)) else { return nil }
+            length = octets.reduce(0) { $0 << 8 | Int($1) }
+            header += octets
+        }
+        guard let content = reader.take(length) else { return nil }
+        return (tag, content, header + content)
+    }
+}
+
+/// The P-256 public key of an X.509 certificate.
 func p256PublicKey(ofCertificate der: [UInt8]) -> P256.Signing.PublicKey? {
-    guard let certificate = SecCertificateCreateWithData(nil, Data(der) as CFData),
-          let key = SecCertificateCopyKey(certificate),
-          let attributes = SecKeyCopyAttributes(key) as? [CFString: Any],
-          attributes[kSecAttrKeyType] as? String == kSecAttrKeyTypeECSECPrimeRandom as String,
-          let data = SecKeyCopyExternalRepresentation(key, nil) as Data?, data.count == 65 else { return nil }
-    return try? P256.Signing.PublicKey(x963Representation: data)
+    var top = DERReader(der)
+    guard let certificate = top.next(), certificate.tag == 0x30 else { return nil }
+    var outer = DERReader(certificate.content)
+    guard let body = outer.next(), body.tag == 0x30 else { return nil }
+    var fields = DERReader(body.content)
+    guard var field = fields.next() else { return nil }
+    // [0] version is optional.
+    if field.tag == 0xA0 {
+        guard let serial = fields.next() else { return nil }
+        field = serial
+    }
+    // After the serial: signature algorithm, issuer, validity, subject, public key.
+    for _ in 0..<4 {
+        guard let skipped = fields.next(), skipped.tag == 0x30 else { return nil }
+    }
+    guard let key = fields.next(), key.tag == 0x30 else { return nil }
+    return try? P256.Signing.PublicKey(derRepresentation: key.whole)
 }

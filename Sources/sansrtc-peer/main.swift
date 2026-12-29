@@ -7,7 +7,7 @@
 // GET /stats?id= -> {"state", ...}. Exit code 0 means every check passed.
 import Foundation
 import Network
-import SansRTC
+@_spi(Testing) import SansRTC
 
 struct Options {
     var signaling = ProcessInfo.processInfo.environment["SANSRTC_SIGNALING"] ?? ""
@@ -17,6 +17,7 @@ struct Options {
     var reorder = 0
     var wrongFingerprint = false
     var talk = false
+    var profile: String?
 }
 
 var options = Options()
@@ -32,6 +33,7 @@ while !arguments.isEmpty {
     case "--reorder": options.reorder = Int(value()) ?? 0
     case "--wrong-fingerprint": options.wrongFingerprint = true
     case "--talk": options.talk = true
+    case "--profile": options.profile = value()
     default:
         print("unknown option \(name)")
         exit(2)
@@ -83,6 +85,7 @@ final class Driver: @unchecked Sendable {
 
     init(configuration: PeerConfiguration) throws {
         engine = try SwiftPeerEngine(configuration, now: timeNow())
+        if let profile = options.profile { engine.srtpProfiles = [profile] }
     }
 
     private func parameters(localPort: NWEndpoint.Port?, address: String?) -> NWParameters {
@@ -334,6 +337,7 @@ func run() async throws -> Bool {
             echo to us \(echoed), echo to them \(remoteReceived), channels \(driver.channels.keys.sorted())
             peer before close: \(before["state"] ?? "?"); our disconnects \(driver.disconnects)
             close seen by peer: \(closureObservable || peerClosed ? String(peerClosed) : "not observable")
+            SRTP at the peer: \(before["srtpCipher"] ?? "not reported")
             talk sent \(driver.talked), peer got \(before["audioReceived"] ?? "n/a"); peer after close: \(after.replacingOccurrences(of: "\n", with: ""))
             """)
         if options.wrongFingerprint {

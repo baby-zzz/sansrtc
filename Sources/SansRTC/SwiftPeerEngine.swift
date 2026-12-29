@@ -9,6 +9,8 @@ public final class SwiftPeerEngine: PeerEngine {
     private static let reportIntervalMs: UInt64 = 5_000
 
     private let configuration: PeerConfiguration
+    /// SRTP protection profiles offered, best first. For interoperability tests; set before ``answer(offer:now:)``.
+    @_spi(Testing) public var srtpProfiles = ["gcm", "sha1"]
     private let certificate: SelfSignedCertificate
     private let ice = ICEAgent()
     private var negotiation: Negotiation?
@@ -43,7 +45,8 @@ public final class SwiftPeerEngine: PeerEngine {
         guard !dead, negotiation == nil, let description = SessionDescription.parse(offer) else { throw PeerFailure.badOffer }
         let negotiation = try Negotiation(offer: description, configuration: configuration)
         self.negotiation = negotiation
-        dtls = DTLSClient(identity: certificate, fingerprints: negotiation.remoteFingerprints)
+        let profiles = srtpProfiles.compactMap { ["gcm": SRTPProfile.aeadAes128Gcm, "sha1": .aes128CmSha1_80][$0] }
+        dtls = DTLSClient(identity: certificate, fingerprints: negotiation.remoteFingerprints, profiles: profiles)
         if let data = negotiation.data {
             sctp = SCTPAssociation(remotePort: data.remotePort, remoteMaxMessageSize: data.remoteMaxMessageSize)
         }

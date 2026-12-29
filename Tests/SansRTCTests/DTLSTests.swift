@@ -137,6 +137,36 @@ final class DTLSTests: XCTestCase {
         XCTAssertFalse(client.send([1]))
     }
 
+    /// Data right behind the server's Finished, arriving before it, is kept and delivered only after the check.
+    func testDataOvertakingFinished() {
+        for badFinished in [false, true] {
+            let server = TestDTLSServer()
+            server.faults.badFinished = badFinished
+            let client = DTLSClient(identity: SelfSignedCertificate()!, fingerprints: [server.fingerprint])
+            client.start(now: ms(0))
+            var toClient: [[UInt8]] = []
+            while !server.connected {
+                client.outbox.forEach(server.receive)
+                client.outbox = []
+                toClient = server.outbox
+                server.outbox = []
+                if !server.connected { toClient.forEach { client.receive($0, now: ms(0)) } }
+            }
+            server.send([9, 9])
+            (server.outbox + toClient).forEach { client.receive($0, now: ms(0)) }
+            var order: [String] = []
+            for event in client.events {
+                switch event {
+                case .connected: order.append("connected")
+                case let .data(data): order.append("data \(data)")
+                case .failed: order.append("failed")
+                case .closed: order.append("closed")
+                }
+            }
+            XCTAssertEqual(order, badFinished ? ["failed"] : ["connected", "data [9, 9]"])
+        }
+    }
+
     func testGivesUp() {
         let client = DTLSClient(identity: SelfSignedCertificate()!, fingerprints: [])
         client.start(now: ms(0))

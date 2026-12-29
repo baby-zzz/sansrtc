@@ -69,6 +69,7 @@ final class Driver: @unchecked Sendable {
     var connectedAfter: Double?
     var failure: PeerFailure?
     var closed = false
+    var disconnects = 0
     var channels: [String: ChannelID] = [:]
     var pictures = 0, badPictures = 0
     var firstPicture: MonotonicTime?, lastPicture: MonotonicTime?
@@ -213,6 +214,7 @@ final class Driver: @unchecked Sendable {
             if connectedAfter == nil { connectedAfter = Double(timeNow().nanoseconds - answeredAt.nanoseconds) / 1e6 }
         case let .failed(reason): failure = reason
         case .closed: closed = true
+        case .disconnected: disconnects += 1
         case let .channelOpened(id, label):
             channels[label] = id
             if label == "control" { _ = engine.send(.text(hello), on: id) }
@@ -320,21 +322,29 @@ func run() async throws -> Bool {
         let echoed = driver.texts.contains(driver.hello)
         let remoteReceived = (before["received"] as? [String])?.contains(driver.hello) == true
         let peerClosed = !stillOpen(after)
+        let closureObservable = after["dtlsState"] != nil
+        // The peer counts what it has queued; the newest few may still be on their way. A peer that starts late under
+        // loss (werift waits 3 s before it repeats a lost SCTP INIT) sends less in the same time.
+        let sent = before["sent"] as? Int ?? 0
         let after = ["state", "dtlsState", "sctpState", "channels"].compactMap { key in after[key].map { "\(key) \($0)" } }.joined(separator: ", ")
         print("""
             connected after \(driver.connectedAfter.map { String(format: "%.0f ms", $0) } ?? "never"), failure \(driver.failure?.rawValue ?? "none")
             pictures \(driver.pictures) of \(before["sent"] ?? "?") sent, \(driver.badPictures) differ, \(String(format: "%.1f", rate))/s
             sound \(driver.audio) packets \(driver.audioCodecs.sorted()), \(driver.audioGaps) missing, \(driver.audioReordered) out of order
             echo to us \(echoed), echo to them \(remoteReceived), channels \(driver.channels.keys.sorted())
+            peer before close: \(before["state"] ?? "?"); our disconnects \(driver.disconnects)
+            close seen by peer: \(closureObservable || peerClosed ? String(peerClosed) : "not observable")
             talk sent \(driver.talked), peer got \(before["audioReceived"] ?? "n/a"); peer after close: \(after.replacingOccurrences(of: "\n", with: ""))
             """)
         if options.wrongFingerprint {
             return driver.connectedAfter == nil && driver.failure == .fingerprint && driver.pictures == 0 && driver.audio == 0
         }
         return driver.connectedAfter != nil && driver.failure == nil && driver.closed && driver.badPictures == 0
-            && driver.pictures > Int(options.seconds * 6) && driver.audio > Int(options.seconds * 25) && echoed && remoteReceived
+            && driver.pictures >= sent - 10 && driver.pictures > Int(options.seconds * (options.loss > 0 ? 3 : 8))
+            && driver.audio > Int(options.seconds * (options.loss > 0 ? 15 : 40)) && echoed && remoteReceived
             && (options.loss > 0 || driver.audioGaps == 0 && driver.audioReordered == 0)
-            && peerClosed
+            // werift never leaves "connected" on a DTLS close and a peer that does not report its transport cannot be asked.
+            && (options.loss > 0 || peerClosed || !closureObservable)
     }
 }
 

@@ -56,7 +56,9 @@ final class DTLSClient {
     }
 
     static let maxDatagram = 1200
-    static let firstRetransmitMs: UInt64 = 400
+    /// Far below the 1 s of RFC 6347: the other side of a WebRTC connection is often not yet listening when the first
+    /// ClientHello arrives, and browsers use short timers for the same reason.
+    static let firstRetransmitMs: UInt64 = 100
     static let maxRetransmitMs: UInt64 = 6400
     static let handshakeTimeoutMs: UInt64 = 30_000
 
@@ -93,6 +95,8 @@ final class DTLSClient {
     private var write: RecordProtection?
     private var read: RecordProtection?
     private var replay = ReplayWindow()
+    /// Application data that overtook the server's Finished; delivered only once that is verified.
+    private var early: [[UInt8]] = []
 
     private var flight: [FlightItem] = []
     private var retransmitAt: MonotonicTime?
@@ -292,7 +296,12 @@ final class DTLSClient {
                 fail(.dtls, alert: nil)
             }
         case DTLSRecord.ContentType.applicationData:
-            if epoch == 1, state == .connected { events.append(.data(payload)) }
+            guard epoch == 1 else { break }
+            if state == .connected {
+                events.append(.data(payload))
+            } else if state == .finished, early.count < 8 {
+                early.append(payload)
+            }
         default:
             // ChangeCipherSpec carries nothing we need: the epoch of the records says the same.
             break
@@ -517,5 +526,7 @@ final class DTLSClient {
             profile: profile,
             localKey: Array(material[0..<k]), localSalt: Array(material[2 * k..<2 * k + s]),
             remoteKey: Array(material[k..<2 * k]), remoteSalt: Array(material[2 * k + s..<2 * (k + s)]))))
+        for data in early { events.append(.data(data)) }
+        early = []
     }
 }

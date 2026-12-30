@@ -110,7 +110,7 @@ final class SCTPTests: XCTestCase {
         let pair = SCTPPair(loss: 20, reorder: true, seed: 11)
         pair.run(until: { pair.a.isEstablished && pair.b.isEstablished })
         pair.a.openChannel(stream: 1, label: "u", maxRetransmits: 0, now: ms(pair.now))
-        pair.run(until: { pair.eventsB.count > 0 })
+        pair.run(until: { !pair.eventsB.isEmpty })
         for i in 0..<200 {
             _ = pair.a.send(.binary(Data([UInt8(i)] + [UInt8](repeating: 0, count: 3000))), on: ChannelID(1), now: ms(pair.now))
             pair.run(for: 50)

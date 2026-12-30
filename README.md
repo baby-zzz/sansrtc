@@ -6,6 +6,23 @@ data channels. Meant for places such as watchOS, where an app may send packets o
 **Experimental. It has had no independent security review and is not for production use.** The name is a working name.
 No licence has been chosen yet.
 
+## Installation
+
+There is no release yet. After the first one, in `Package.swift`:
+
+<!-- x-release-please-start-version -->
+```swift
+dependencies: [
+    .package(url: "https://github.com/baby-zzz/sansrtc.git", from: "0.0.0"),
+],
+targets: [
+    .target(name: "MyApp", dependencies: [
+        .product(name: "SansRTC", package: "sansrtc"),
+    ]),
+]
+```
+<!-- x-release-please-end -->
+
 ## What it is
 
 - **Sans-IO**: no sockets, no clock, no threads, no logging. Datagrams and the time go in; datagrams and events come out
